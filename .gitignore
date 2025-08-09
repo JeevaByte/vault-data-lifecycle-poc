@@ -1,0 +1,114 @@
+# Ignore Vault data and runtime files
+vault-data/
+*.snap
+vault-keys.txt
+vault-token*
+
+# Ignore audit logs
+audit-logs/
+*.log
+
+# Ignore backups
+backups/
+*.tar.gz
+
+# Ignore temporary SSH certificates
+*.pub-cert
+*-cert.pub
+ssh-ca-public-key.pub
+
+# Ignore temporary configuration files
+*-config.json
+temp-*
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Windows specific
+desktop.ini
+
+# Environment specific
+.env
+.env.local
+.env.production
+
+# GitHub token files (security)
+.github-token
+github-token.txt
+*.token
+
+# Vault specific runtime
+.vault-token
+vault.pid
+
+# Log files
+logs/
+*.log.*
+
+# Temporary directories
+tmp/
+temp/
+
+# Node modules (if any JavaScript tooling added)
+node_modules/
+
+# Python cache (if any Python scripts added)
+__pycache__/
+*.pyc
+*.pyo
+
+# Terraform state (if Terraform modules added)
+*.tfstate
+*.tfstate.backup
+*.tfvars
+.terraform/
+
+# Ansible specific (if playbooks added)
+*.retry
+.galaxy_install_info
+
+# Documentation build artifacts
+_site/
+.jekyll-metadata
+.bundle/
+
+# Package files
+*.deb
+*.rpm
+*.msi
+*.dmg
+
+# Compressed files
+*.zip
+*.rar
+*.7z
+
+# Certificate files (except examples)
+*.crt
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Miscellaneous
+*.bak
+*.orig
+*.tmp

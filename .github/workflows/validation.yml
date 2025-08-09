@@ -1,0 +1,272 @@
+name: Vault POC Validation
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validation:
+    name: Configuration Validation
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup HashiCorp Vault
+      uses: hashicorp/setup-vault@v2
+      with:
+        vault-version: '1.15.6'
+        
+    - name: Validate HCL syntax
+      run: |
+        echo "Validating Vault configuration..."
+        vault -autocomplete-install
+        
+        # Validate main configuration
+        if ! vault server -config=vault-config/vault.hcl -test; then
+          echo "❌ vault.hcl validation failed"
+          exit 1
+        fi
+        echo "✅ vault.hcl validation passed"
+        
+    - name: Validate policy files
+      run: |
+        echo "Validating policy files..."
+        
+        # Start Vault in dev mode for policy validation
+        vault server -dev -dev-root-token-id=test-token &
+        VAULT_PID=$!
+        sleep 3
+        
+        export VAULT_ADDR='http://127.0.0.1:8200'
+        export VAULT_TOKEN='test-token'
+        
+        # Validate each policy file
+        for policy in policies/*.hcl; do
+          if [ -f "$policy" ]; then
+            policy_name=$(basename "$policy" .hcl)
+            echo "Validating $policy_name..."
+            
+            if vault policy write "$policy_name" "$policy"; then
+              echo "✅ $policy_name validation passed"
+              vault policy delete "$policy_name"
+            else
+              echo "❌ $policy_name validation failed"
+              kill $VAULT_PID
+              exit 1
+            fi
+          fi
+        done
+        
+        # Cleanup
+        kill $VAULT_PID
+        
+    - name: Validate shell scripts
+      run: |
+        echo "Validating shell scripts..."
+        
+        # Check bash scripts with shellcheck
+        if command -v shellcheck &> /dev/null; then
+          for script in scripts/*.sh setup-complete-poc.sh; do
+            if [ -f "$script" ]; then
+              echo "Checking $script..."
+              if shellcheck "$script"; then
+                echo "✅ $script passed shellcheck"
+              else
+                echo "❌ $script failed shellcheck"
+                exit 1
+              fi
+            fi
+          done
+        else
+          echo "⚠️ shellcheck not available, skipping shell script validation"
+        fi
+        
+    - name: Documentation validation
+      run: |
+        echo "Validating documentation..."
+        
+        # Check for required documentation files
+        required_docs=(
+          "README.md"
+          "documentation/README.md"
+          "documentation/QUICKSTART.md"
+          "documentation/SSH-WORKFLOW.md"
+          "PROJECT-OVERVIEW.md"
+          "CONTRIBUTING.md"
+          "SECURITY.md"
+          "CHANGELOG.md"
+          "LICENSE"
+        )
+        
+        for doc in "${required_docs[@]}"; do
+          if [ -f "$doc" ]; then
+            echo "✅ $doc exists"
+          else
+            echo "❌ Missing required documentation: $doc"
+            exit 1
+          fi
+        done
+        
+        # Check for broken links in markdown files
+        echo "Checking for basic markdown syntax..."
+        for md_file in *.md documentation/*.md; do
+          if [ -f "$md_file" ]; then
+            # Basic checks for common markdown issues
+            if grep -q "]()" "$md_file"; then
+              echo "⚠️ Found empty links in $md_file"
+            fi
+            if grep -q "!\[\](" "$md_file"; then
+              echo "⚠️ Found empty image alt text in $md_file"
+            fi
+          fi
+        done
+        
+    - name: Security check
+      run: |
+        echo "Running security checks..."
+        
+        # Check for potential secrets in files
+        echo "Checking for potential secrets..."
+        
+        # Look for common secret patterns (excluding example values)
+        if grep -r "password.*=" . --exclude-dir=.git --exclude="*.md" | grep -v "example"; then
+          echo "⚠️ Found potential password in files"
+        fi
+        
+        if grep -r "token.*=" . --exclude-dir=.git --exclude="*.md" | grep -v "example\|YOUR_"; then
+          echo "⚠️ Found potential token in files"
+        fi
+        
+        # Check for proper .gitignore
+        if [ -f ".gitignore" ]; then
+          echo "✅ .gitignore exists"
+          
+          # Check for key ignore patterns
+          required_ignores=("vault-keys.txt" "*.log" "vault-data/" ".env")
+          for pattern in "${required_ignores[@]}"; do
+            if grep -q "$pattern" .gitignore; then
+              echo "✅ .gitignore includes $pattern"
+            else
+              echo "⚠️ .gitignore missing pattern: $pattern"
+            fi
+          done
+        else
+          echo "❌ .gitignore missing"
+          exit 1
+        fi
+
+  integration-test:
+    name: Integration Test
+    runs-on: ubuntu-latest
+    needs: validation
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup HashiCorp Vault
+      uses: hashicorp/setup-vault@v2
+      with:
+        vault-version: '1.15.6'
+        
+    - name: Start Vault server
+      run: |
+        # Start Vault in background
+        vault server -config=vault-config/vault.hcl &
+        VAULT_PID=$!
+        echo $VAULT_PID > vault.pid
+        
+        # Wait for Vault to start
+        sleep 5
+        
+        export VAULT_ADDR='http://127.0.0.1:8200'
+        
+        # Wait for Vault to be ready
+        for i in {1..30}; do
+          if vault status 2>/dev/null; then
+            echo "✅ Vault is ready"
+            break
+          fi
+          echo "Waiting for Vault to start... ($i/30)"
+          sleep 2
+        done
+        
+    - name: Test basic functionality
+      run: |
+        export VAULT_ADDR='http://127.0.0.1:8200'
+        
+        # Initialize Vault
+        vault operator init -key-shares=1 -key-threshold=1 > vault-keys.txt
+        
+        # Extract keys
+        UNSEAL_KEY=$(grep 'Unseal Key 1:' vault-keys.txt | awk '{print $4}')
+        ROOT_TOKEN=$(grep 'Initial Root Token:' vault-keys.txt | awk '{print $4}')
+        
+        # Unseal Vault
+        vault operator unseal $UNSEAL_KEY
+        
+        # Authenticate
+        vault auth $ROOT_TOKEN
+        
+        # Test policy loading
+        vault policy write admin-policy policies/admin-policy.hcl
+        vault policy write ssh-policy policies/ssh-policy.hcl
+        vault policy write db-policy policies/db-policy.hcl
+        
+        echo "✅ Basic Vault functionality working"
+        
+    - name: Cleanup
+      if: always()
+      run: |
+        if [ -f vault.pid ]; then
+          kill $(cat vault.pid) || true
+        fi
+        rm -f vault-keys.txt vault.pid
+
+  documentation-check:
+    name: Documentation Quality Check
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Check documentation completeness
+      run: |
+        echo "Checking documentation quality..."
+        
+        # Check README.md structure
+        required_sections=(
+          "Overview"
+          "Quick Start"
+          "Architecture"
+          "Security"
+          "Contributing"
+        )
+        
+        for section in "${required_sections[@]}"; do
+          if grep -qi "$section" README.md; then
+            echo "✅ README.md contains $section section"
+          else
+            echo "⚠️ README.md missing $section section"
+          fi
+        done
+        
+        # Check for table of contents in main documentation
+        if grep -q "Table of Contents" documentation/README.md; then
+          echo "✅ Documentation has table of contents"
+        else
+          echo "⚠️ Main documentation missing table of contents"
+        fi
+        
+        # Verify code examples are properly formatted
+        echo "Checking code block formatting..."
+        if grep -n '```' README.md documentation/*.md | grep -v '```bash\|```hcl\|```json\|```yaml\|```markdown'; then
+          echo "⚠️ Found code blocks without language specification"
+        else
+          echo "✅ All code blocks have language specification"
+        fi
